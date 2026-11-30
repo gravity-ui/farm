@@ -12,14 +12,12 @@ ENV CI=true
 
 COPY dist/public dist/public
 COPY pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json app-builder.config.ts ./
-COPY .husky/install.mjs .husky/install.mjs
 COPY src ./src
 RUN --mount=type=cache,id=farm-pnpm,target=/pnpm/store <<EOT
     set -e
     pnpm run deps:ci --store-dir=/pnpm/store
     pnpm run build
-    rm -rf node_modules
-    pnpm install --prod --offline --frozen-lockfile --store-dir=/pnpm/store --package-import-method=copy
+    pnpm prune --prod --ignore-scripts --config.store-dir=/pnpm/store
 EOT
 
 FROM base

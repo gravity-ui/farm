@@ -31,7 +31,7 @@
     "lint:styles": "stylelint 'src/{ui,core/src/ui}/**/*.{css,scss}'",
     "lint": "npm-run-all --parallel lint:*",
     "prepare:dev-config": "ts-node ./scripts/prepare-dev-configs.ts",
-    "prepare": "node .husky/install.mjs",
+    "prepare": "husky",
     "start": "NODE_ENV=production node dist/server",
     "test": "node --test tests/*.test.cjs",
     "typecheck:server": "NODE_OPTIONS=\"--max-old-space-size=1024\" tsc -p src/server --noEmit",
