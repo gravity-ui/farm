@@ -28,6 +28,7 @@ import {
     LegacyBranchSelector,
     RefSelector,
     encodeBranchRef,
+    supportsGitHubRefs,
     supportsRefSelector,
 } from './RefSelector';
 import {i18n} from './i18n';
@@ -138,7 +139,7 @@ export const CreateFormContent = ({
 
                 formApi.change(
                     'branch',
-                    supportsRefSelector(projectFarmConfig)
+                    supportsGitHubRefs(projectFarmConfig)
                         ? encodeBranchRef(projectBranch || '')
                         : projectBranch || '',
                 );

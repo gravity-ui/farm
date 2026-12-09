@@ -81,6 +81,7 @@ export interface FarmConfigBase {
     urlTemplate?: string;
     defaultBranch?: string;
     vcs?: string;
+    branchSuggestions?: boolean;
     instanceHashLength?: number;
 
     vcsCredentials?: {

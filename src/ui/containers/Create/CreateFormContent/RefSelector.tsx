@@ -20,9 +20,12 @@ import {i18n} from './i18n';
 
 type RefType = 'branch' | 'tag';
 
-export const supportsRefSelector = (config: ProjectFarmConfig) =>
+export const supportsGitHubRefs = (config: ProjectFarmConfig) =>
     config.vcs === 'git' &&
     (config.vcsCredentials?.git?.hostname || 'github.com').includes('github');
+
+export const supportsRefSelector = (config: ProjectFarmConfig) =>
+    supportsGitHubRefs(config) || config.branchSuggestions === true;
 
 export const LegacyBranchSelector = ({project}: {project: string}) => {
     const query = useQueryData(listBranchesSource, {project});
@@ -61,10 +64,12 @@ interface RefSelectorProps {
 
 export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
     const {input} = useField<string>('branch');
+    const gitHubRefs = supportsGitHubRefs(getProjectFarmConfig(project));
     const [refType, setRefType] = React.useState<RefType>(() =>
-        input.value.startsWith('refs/tags/') ? 'tag' : 'branch',
+        gitHubRefs && input.value.startsWith('refs/tags/') ? 'tag' : 'branch',
     );
     const [filter, setFilter] = React.useState('');
+    const [branchPopupOpen, setBranchPopupOpen] = React.useState(false);
     const [retry, setRetry] = React.useState(0);
     const [manual, setManual] = React.useState(false);
     const toasterName = React.useId();
@@ -81,30 +86,43 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
     const previousProject = React.useRef(project);
     const sequence = React.useRef(0);
     const current = state.scope === scope && state.query === filter;
-    const value = decodeRef(input.value);
+    const value = gitHubRefs ? decodeRef(input.value) : input.value;
     const validType =
         refType === 'tag'
             ? input.value.startsWith('refs/tags/')
             : !input.value.startsWith('refs/tags/');
     const loading = !current || state.loading;
+    const showControlLoader = gitHubRefs && loading;
     const ready =
-        current &&
-        !state.loading &&
-        validType &&
         Boolean(value.trim()) &&
-        (state.error ? manual : state.names.includes(value));
+        (gitHubRefs
+            ? !loading && validType && (state.error ? manual : state.names.includes(value))
+            : !filter);
+    const errorTitle = i18n(gitHubRefs ? 'ref-error' : 'branch-suggestions-error');
+
+    const encodeRef = (name: string) => {
+        if (!gitHubRefs || !name) {
+            return name;
+        }
+
+        return refType === 'tag' ? `refs/tags/${name}` : encodeBranchRef(name);
+    };
+    const options = (current ? state.names : []).map((name) => ({
+        value: encodeRef(name),
+        content: name,
+    }));
 
     React.useEffect(() => {
         if (current && state.error) {
             toaster.add({
                 name: toasterName,
-                title: i18n('ref-error'),
+                title: errorTitle,
                 content: getErrorMessageFromAxios(state.error),
                 theme: 'danger',
             });
         }
         return () => toaster.remove(toasterName);
-    }, [current, state.error, toasterName]);
+    }, [current, errorTitle, state.error, toasterName]);
 
     React.useEffect(() => {
         onReadyChange(ready);
@@ -142,9 +160,9 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                         return response.branches;
                     };
                     const names = await fetchNames(filter || undefined);
-                    const selected = latestValue.current;
-                    const selectedName = decodeRef(selected);
-                    if (!filter && selectedName && !names.includes(selectedName)) {
+                    const selectedName =
+                        gitHubRefs && !filter ? decodeRef(latestValue.current) : '';
+                    if (selectedName && !names.includes(selectedName)) {
                         names.push(...(await fetchNames(selectedName)));
                     }
                     if (active && sequence.current === request) {
@@ -174,7 +192,7 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
             active = false;
             clearTimeout(timer);
         };
-    }, [project, refType, filter, scope]);
+    }, [project, refType, filter, scope, gitHubRefs]);
 
     const switchType = (nextType: RefType) => {
         if (nextType === refType) {
@@ -191,10 +209,18 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
         onReadyChange(false);
     };
 
+    const selectRef = (ref: string) => {
+        input.onChange(ref);
+        if (!gitHubRefs) {
+            setFilter('');
+            setBranchPopupOpen(false);
+        }
+    };
+
     return (
         <div style={{display: 'flex', gap: 'var(--g-spacing-2)', minWidth: 0}}>
             <div style={{flex: 1, minWidth: 0}} aria-busy={loading}>
-                {current && state.error ? (
+                {gitHubRefs && current && state.error ? (
                     <div
                         style={{
                             display: 'flex',
@@ -211,15 +237,7 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                                     refType === 'branch' ? 'manual-branch' : 'manual-tag',
                                 )}
                                 value={validType ? value : ''}
-                                onUpdate={(name) =>
-                                    input.onChange(
-                                        refType === 'tag'
-                                            ? name
-                                                ? `refs/tags/${name}`
-                                                : ''
-                                            : encodeBranchRef(name),
-                                    )
-                                }
+                                onUpdate={(name) => input.onChange(encodeRef(name))}
                                 onFocus={() => input.onFocus()}
                                 onBlur={() => input.onBlur()}
                             />
@@ -244,11 +262,10 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                         width="max"
                         aria-label={i18n(refType === 'branch' ? 'branches' : 'tags')}
                         value={input.value ? [input.value] : []}
-                        options={(current ? state.names : []).map((name) => ({
-                            value: refType === 'tag' ? `refs/tags/${name}` : encodeBranchRef(name),
-                            content: name,
-                        }))}
-                        placeholder={loading ? <Loader size="s" /> : undefined}
+                        open={gitHubRefs ? undefined : branchPopupOpen}
+                        onOpenChange={gitHubRefs ? undefined : setBranchPopupOpen}
+                        options={options}
+                        placeholder={showControlLoader ? <Loader size="s" /> : undefined}
                         renderSelectedOption={(option) => (
                             <span
                                 style={{
@@ -257,8 +274,11 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                                     gap: 'var(--g-spacing-2)',
                                 }}
                             >
-                                {loading && <Loader size="s" />}
-                                <span>{option.content ?? decodeRef(option.value)}</span>
+                                {showControlLoader && <Loader size="s" />}
+                                <span>
+                                    {option.content ??
+                                        (gitHubRefs ? decodeRef(option.value) : option.value)}
+                                </span>
                             </span>
                         )}
                         filterable
@@ -269,34 +289,58 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                                 onReadyChange(false);
                             }
                         }}
-                        filterOption={(option, query) => !query || option.content === query}
-                        filterPlaceholder={i18n('ref-search')}
+                        filterOption={(option, query) =>
+                            !gitHubRefs || !query || option.content === query
+                        }
+                        filterPlaceholder={i18n(gitHubRefs ? 'ref-search' : 'search-branches')}
                         loading={loading}
-                        errorMessage={state.error && current ? i18n('ref-error') : undefined}
+                        errorMessage={state.error && current ? errorTitle : undefined}
                         validationState={state.error && current ? 'invalid' : undefined}
                         renderEmptyOptions={() => (
                             <div className={sp({p: 3})}>{i18n('ref-empty')}</div>
                         )}
-                        onUpdate={(values) => input.onChange(values[0] || '')}
+                        renderPopup={
+                            gitHubRefs
+                                ? undefined
+                                : ({renderFilter, renderList}) => (
+                                      <React.Fragment>
+                                          {renderFilter()}
+                                          {renderList()}
+                                          {filter.trim() && (
+                                              <div className={sp({p: 2})}>
+                                                  <Button
+                                                      type="button"
+                                                      width="max"
+                                                      onClick={() => selectRef(filter)}
+                                                  >
+                                                      {i18n('use-branch-name', {name: filter})}
+                                                  </Button>
+                                              </div>
+                                          )}
+                                      </React.Fragment>
+                                  )
+                        }
+                        onUpdate={(values) => selectRef(values[0] || '')}
                         onFocus={() => input.onFocus()}
                         onBlur={() => input.onBlur()}
                     />
                 )}
             </div>
-            {(['branch', 'tag'] as const).map((type) => (
-                <Button
-                    key={type}
-                    type="button"
-                    view="outlined"
-                    selected={refType === type}
-                    aria-pressed={refType === type}
-                    aria-label={i18n(type === 'branch' ? 'branches' : 'tags')}
-                    title={i18n(type === 'branch' ? 'branches' : 'tags')}
-                    onClick={() => switchType(type)}
-                >
-                    <Icon data={type === 'branch' ? BranchesRight : Tag} />
-                </Button>
-            ))}
+            {gitHubRefs &&
+                (['branch', 'tag'] as const).map((type) => (
+                    <Button
+                        key={type}
+                        type="button"
+                        view="outlined"
+                        selected={refType === type}
+                        aria-pressed={refType === type}
+                        aria-label={i18n(type === 'branch' ? 'branches' : 'tags')}
+                        title={i18n(type === 'branch' ? 'branches' : 'tags')}
+                        onClick={() => switchType(type)}
+                    >
+                        <Icon data={type === 'branch' ? BranchesRight : Tag} />
+                    </Button>
+                ))}
         </div>
     );
 };
