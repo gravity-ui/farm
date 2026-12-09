@@ -256,6 +256,7 @@ test('opted-in providers return branch suggestions for the current search text',
     ui.render();
     const latestRequest = ui.runTimers();
     assert.equal(ui.requests[2].options.data.query, 'release-notes');
+    assert.equal(ui.find('Select').options.length, 0);
     const branch = 'refs/heads/team/release-notes';
     ui.requests[2].resolve({branches: [branch]});
     await latestRequest;
@@ -267,9 +268,9 @@ test('opted-in providers return branch suggestions for the current search text',
     const result = select.options.find((option) => option.value === branch);
     assert.ok(result);
     assert.ok(select.filterOption(result, 'release-notes'));
-    assert.equal(
-        select.options.some((option) => option.value === 'old/release'),
-        false,
+    assert.deepEqual(
+        Array.from(select.options, (option) => option.value),
+        [branch],
     );
     assert.equal(ui.value, 'main');
     assert.equal(ui.ready, false);
@@ -289,24 +290,34 @@ test('branch suggestions allow a user to confirm a full name when lookup fails',
     ui.render();
 
     const branch = 'feature/next';
+    ui.find('Select').onOpenChange(true);
     ui.find('Select').onFilterChange(branch);
     ui.render();
     const request = ui.runTimers();
     const pending = ui.find('Select');
     assert.equal(pending.loading, true);
-    assert.ok(pending.options.some((option) => option.value === branch));
+    assert.equal(pending.options.length, 0);
+    const getManualAction = (select) => {
+        const popup = select.renderPopup({renderFilter: () => null, renderList: () => null});
+        const footer = popup.props.children[2];
+        return footer.props.children[0];
+    };
+    assert.equal(getManualAction(pending).type, 'Button');
     ui.requests[1].reject(new Error('Lookup unavailable'));
     await request;
     ui.render();
 
     const select = ui.find('Select');
-    const option = select.options.find((item) => item.content === 'use-branch-name');
-    assert.equal(option?.value, branch);
+    const manualAction = getManualAction(select);
+    assert.equal(manualAction.props.type, 'button');
+    assert.equal(manualAction.props.children[0], 'use-branch-name');
+    assert.equal(select.options.length, 0);
     assert.equal(ui.value, 'main');
     assert.equal(ui.ready, false);
 
-    select.onUpdate([option.value]);
+    manualAction.props.onClick();
     ui.render();
     assert.equal(ui.value, branch);
     assert.equal(ui.ready, true);
+    assert.equal(ui.find('Select').open, false);
 });

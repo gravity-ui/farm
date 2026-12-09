@@ -69,6 +69,7 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
         gitHubRefs && input.value.startsWith('refs/tags/') ? 'tag' : 'branch',
     );
     const [filter, setFilter] = React.useState('');
+    const [branchPopupOpen, setBranchPopupOpen] = React.useState(false);
     const [retry, setRetry] = React.useState(0);
     const [manual, setManual] = React.useState(false);
     const toasterName = React.useId();
@@ -109,16 +110,6 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
         value: encodeRef(name),
         content: name,
     }));
-
-    if (!gitHubRefs) {
-        const branch = filter || value;
-        if (branch.trim() && !options.some((option) => option.value === branch)) {
-            options.push({
-                value: branch,
-                content: filter ? i18n('use-branch-name', {name: branch}) : branch,
-            });
-        }
-    }
 
     React.useEffect(() => {
         if (current && state.error) {
@@ -217,6 +208,14 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
         onReadyChange(false);
     };
 
+    const selectRef = (ref: string) => {
+        input.onChange(ref);
+        if (!gitHubRefs) {
+            setFilter('');
+            setBranchPopupOpen(false);
+        }
+    };
+
     return (
         <div style={{display: 'flex', gap: 'var(--g-spacing-2)', minWidth: 0}}>
             <div style={{flex: 1, minWidth: 0}} aria-busy={loading}>
@@ -262,6 +261,8 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                         width="max"
                         aria-label={i18n(refType === 'branch' ? 'branches' : 'tags')}
                         value={input.value ? [input.value] : []}
+                        open={gitHubRefs ? undefined : branchPopupOpen}
+                        onOpenChange={gitHubRefs ? undefined : setBranchPopupOpen}
                         options={options}
                         placeholder={loading ? <Loader size="s" /> : undefined}
                         renderSelectedOption={(option) => (
@@ -297,12 +298,28 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                         renderEmptyOptions={() => (
                             <div className={sp({p: 3})}>{i18n('ref-empty')}</div>
                         )}
-                        onUpdate={(values) => {
-                            input.onChange(values[0] || '');
-                            if (!gitHubRefs) {
-                                setFilter('');
-                            }
-                        }}
+                        renderPopup={
+                            gitHubRefs
+                                ? undefined
+                                : ({renderFilter, renderList}) => (
+                                      <React.Fragment>
+                                          {renderFilter()}
+                                          {renderList()}
+                                          {filter.trim() && (
+                                              <div className={sp({p: 2})}>
+                                                  <Button
+                                                      type="button"
+                                                      width="max"
+                                                      onClick={() => selectRef(filter)}
+                                                  >
+                                                      {i18n('use-branch-name', {name: filter})}
+                                                  </Button>
+                                              </div>
+                                          )}
+                                      </React.Fragment>
+                                  )
+                        }
+                        onUpdate={(values) => selectRef(values[0] || '')}
                         onFocus={() => input.onFocus()}
                         onBlur={() => input.onBlur()}
                     />
