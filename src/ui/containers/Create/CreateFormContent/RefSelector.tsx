@@ -92,6 +92,7 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
             ? input.value.startsWith('refs/tags/')
             : !input.value.startsWith('refs/tags/');
     const loading = !current || state.loading;
+    const showControlLoader = gitHubRefs && loading;
     const ready =
         Boolean(value.trim()) &&
         (gitHubRefs
@@ -264,7 +265,7 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                         open={gitHubRefs ? undefined : branchPopupOpen}
                         onOpenChange={gitHubRefs ? undefined : setBranchPopupOpen}
                         options={options}
-                        placeholder={loading ? <Loader size="s" /> : undefined}
+                        placeholder={showControlLoader ? <Loader size="s" /> : undefined}
                         renderSelectedOption={(option) => (
                             <span
                                 style={{
@@ -273,7 +274,7 @@ export const RefSelector = ({project, onReadyChange}: RefSelectorProps) => {
                                     gap: 'var(--g-spacing-2)',
                                 }}
                             >
-                                {loading && <Loader size="s" />}
+                                {showControlLoader && <Loader size="s" />}
                                 <span>
                                     {option.content ??
                                         (gitHubRefs ? decodeRef(option.value) : option.value)}
