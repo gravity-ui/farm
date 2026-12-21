@@ -93,46 +93,51 @@ function selector(config = {vcs: 'git'}) {
         },
         './i18n': {i18n: (key) => key},
     };
-    const module = {exports: {}};
-    vm.runInNewContext(
-        ts.transpileModule(
-            fs.readFileSync(
-                path.join(
-                    __dirname,
-                    '../src/ui/containers/Create/CreateFormContent/RefSelector.tsx',
+    const loadModule = (filename) => {
+        const module = {exports: {}};
+        vm.runInNewContext(
+            ts.transpileModule(
+                fs.readFileSync(
+                    path.join(__dirname, '../src/ui/containers/Create/CreateFormContent', filename),
+                    'utf8',
                 ),
-                'utf8',
-            ),
+                {
+                    fileName: filename,
+                    compilerOptions: {
+                        module: ts.ModuleKind.CommonJS,
+                        jsx: ts.JsxEmit.React,
+                        esModuleInterop: true,
+                    },
+                },
+            ).outputText,
             {
-                compilerOptions: {
-                    module: ts.ModuleKind.CommonJS,
-                    jsx: ts.JsxEmit.React,
-                    esModuleInterop: true,
+                module,
+                exports: module.exports,
+                require: (name) => {
+                    assert.ok(name in dependencies, name);
+                    return dependencies[name];
+                },
+                setTimeout: (callback) => {
+                    timers.push(callback);
+                    return callback;
+                },
+                clearTimeout: (callback) => {
+                    timers = timers.filter((timer) => timer !== callback);
                 },
             },
-        ).outputText,
-        {
-            module,
-            exports: module.exports,
-            require: (name) => {
-                assert.ok(name in dependencies, name);
-                return dependencies[name];
-            },
-            setTimeout: (callback) => {
-                timers.push(callback);
-                return callback;
-            },
-            clearTimeout: (callback) => {
-                timers = timers.filter((timer) => timer !== callback);
-            },
-        },
-    );
+        );
+        return module.exports;
+    };
+    dependencies['./useRefNames'] = loadModule('useRefNames.ts');
+    const {RefSelector, supportsGitHubRefs, supportsRefSelector} = loadModule('RefSelector.tsx');
+    const {BranchSuggestionsSelector} = loadModule('BranchSuggestionsSelector.tsx');
+    const Selector = supportsGitHubRefs(config) ? RefSelector : BranchSuggestionsSelector;
     const onReadyChange = (next) => {
         ready = next;
     };
     const render = (project = 'project') => {
         cursor = 0;
-        tree = module.exports.RefSelector({project, onReadyChange});
+        tree = Selector({project, onReadyChange});
         const pending = effects;
         effects = [];
         pending.forEach((effect) => effect());
@@ -156,7 +161,7 @@ function selector(config = {vcs: 'git'}) {
         find,
         requests,
         notifications,
-        supportsRefSelector: module.exports.supportsRefSelector,
+        supportsRefSelector,
         runTimers: () => {
             const pending = timers;
             timers = [];
@@ -232,6 +237,26 @@ test('switching ref type clears manual readiness and ignores stale requests', as
     assert.equal(ui.ready, true);
 });
 
+test('the GitHub selector looks up a selected branch missing from the initial list', async () => {
+    const ui = selector();
+    ui.render();
+    const pending = ui.runTimers();
+    assert.equal(ui.requests[0].options.data.query, undefined);
+    ui.requests[0].resolve({branches: ['release']});
+
+    await new Promise(setImmediate);
+    assert.equal(ui.requests[1].options.data.query, 'main');
+    ui.requests[1].resolve({branches: ['main']});
+    await pending;
+    ui.render();
+
+    assert.equal(ui.ready, true);
+    assert.deepEqual(
+        Array.from(ui.find('Select').options, (option) => option.value),
+        ['release', 'main'],
+    );
+});
+
 test('opted-in providers return branch suggestions for the current search text', async () => {
     const config = {vcs: 'custom', branchSuggestions: true};
     const ui = selector(config);
@@ -239,6 +264,12 @@ test('opted-in providers return branch suggestions for the current search text',
     assert.equal(ui.supportsRefSelector({vcs: 'custom'}), false);
     ui.render();
     assert.equal(ui.find('Button', 'tags'), undefined);
+    const closedInitially = ui.runTimers();
+    assert.equal(ui.requests.length, 0);
+    await closedInitially;
+
+    ui.find('Select').onOpenChange(true);
+    ui.render();
     const initialRequest = ui.runTimers();
     ui.requests[0].resolve({branches: ['main']});
     await initialRequest;
@@ -279,10 +310,15 @@ test('opted-in providers return branch suggestions for the current search text',
     ui.render();
     assert.equal(ui.value, branch);
     assert.equal(ui.ready, true);
+    const closedAfterSelection = ui.runTimers();
+    assert.equal(ui.requests.length, 3);
+    await closedAfterSelection;
 });
 
 test('branch suggestions allow a user to confirm a full name when lookup fails', async () => {
     const ui = selector({vcs: 'custom', branchSuggestions: true});
+    ui.render();
+    ui.find('Select').onOpenChange(true);
     ui.render();
     const initialRequest = ui.runTimers();
     ui.requests[0].resolve({branches: []});
@@ -290,8 +326,7 @@ test('branch suggestions allow a user to confirm a full name when lookup fails',
     ui.render();
 
     const branch = 'feature/next';
-    ui.find('Select').onOpenChange(true);
-    ui.find('Select').onFilterChange(branch);
+    ui.find('Select').onFilterChange(`  ${branch}  `);
     ui.render();
     const request = ui.runTimers();
     const pending = ui.find('Select');
