@@ -69,6 +69,7 @@ function createForm() {
         '../../../i18n-common/ci18n': {ci18n: (key) => key},
         '../../../services/toaster': {toaster: {add() {}, remove() {}}},
         '../../../utils/common': {
+            getErrorMessageFromAxios: (error) => error.message,
             getGlobalFarmConfig: () => ({projects: {example: {}}}),
             getProjectFarmConfig: () => ({vcs: 'custom', branchSuggestions: true}),
         },
@@ -101,8 +102,22 @@ function createForm() {
         submitted,
         values,
         settleDebounce: () => (debounced = readValues()),
-        refetch(branch) {
-            responses.set(branch, {...responses.get(branch), isFetching: true});
+        refetch(branch, {isFetchedAfterMount}) {
+            responses.set(branch, {
+                ...responses.get(branch),
+                isFetching: true,
+                isFetchedAfterMount,
+            });
+        },
+        failRefetch(branch) {
+            responses.set(branch, {
+                ...responses.get(branch),
+                error: new Error('Could not refresh configs'),
+                isSuccess: false,
+                isError: true,
+                isFetching: false,
+                isFetchedAfterMount: true,
+            });
         },
         resolve: (branch, names) => responses.set(branch, success(names)),
         render() {
@@ -181,7 +196,7 @@ test('a cached list cannot enable submission before the refreshed configs arrive
 
     onReadyChange(false);
     ui.render();
-    ui.refetch('main');
+    ui.refetch('main', {isFetchedAfterMount: false});
     onReadyChange(true);
 
     const refreshing = ui.render();
@@ -193,4 +208,25 @@ test('a cached list cannot enable submission before the refreshed configs arrive
     ui.render();
     ui.render().props.onSubmit({preventDefault() {}});
     assert.equal(ui.submitted[0].instanceConfigName, '');
+});
+
+test('a background refresh keeps the form usable and preserves the selection on failure', () => {
+    const ui = createForm();
+    ui.resolve('main', ['main-only', 'smoke']);
+    find(ui.render(), 'BranchSelector').props.onReadyChange(true);
+    ui.render();
+    ui.change('instanceConfigName', 'smoke');
+
+    ui.refetch('main', {isFetchedAfterMount: true});
+    const refreshing = ui.render();
+    assert.equal(find(refreshing, 'Button').props.disabled, false);
+    assert.ok(find(refreshing, 'SelectField', 'instanceConfigName'));
+
+    ui.failRefetch('main');
+    ui.render();
+    const failed = ui.render();
+    assert.equal(find(failed, 'Button').props.disabled, false);
+    assert.ok(find(failed, 'SelectField', 'instanceConfigName'));
+    failed.props.onSubmit({preventDefault() {}});
+    assert.equal(ui.submitted[0].instanceConfigName, 'smoke');
 });
