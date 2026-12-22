@@ -77,6 +77,14 @@ export interface FarmConfigBase {
     instanceDeleteTimeout?: number;
     autoStartDelay?: number;
     maxConcurrentBuilds?: number;
+    /**
+     * On startup, return builds left in `generating` by a previous farm process to the queue.
+     *
+     * Enable only when one farm process works with the database at a time:
+     * otherwise a new process takes over builds that another process is still running.
+     * In k8s, deploy the farm with the `Recreate` strategy.
+     */
+    requeueInterruptedBuilds?: boolean;
     maxRunningInstances?: number;
     urlTemplate?: string;
     defaultBranch?: string;

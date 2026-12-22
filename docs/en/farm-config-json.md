@@ -51,6 +51,13 @@ Git repository format: `https://github.com/<repositoryPath>.git`.
 - *Optional*
 > Maximum number of concurrent builds. Default is 3.
 
+### `requeueInterruptedBuilds`
+- *Boolean*
+- *Optional*
+> On startup, return builds left in `generating` by a previous farm process to the queue. Without it such builds stay `generating` and take build slots until they are regenerated. Default is `false`.
+>
+> Enable only when one farm process works with the database at a time. If processes overlap, for example during a rolling update in k8s, the new process takes over builds that the old one is still running. In k8s, deploy the farm with the `Recreate` strategy.
+
 ### `maxRunningInstances`
 - *Number*
 - *Optional*
