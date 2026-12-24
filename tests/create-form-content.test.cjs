@@ -103,13 +103,14 @@ function createForm() {
         values,
         settleDebounce: () => (debounced = readValues()),
         refetch(branch, {isFetchedAfterMount}) {
+            const previous = responses.get(branch);
             responses.set(branch, {
-                ...responses.get(branch),
+                ...(previous?.data === undefined ? pending : previous),
                 isFetching: true,
                 isFetchedAfterMount,
             });
         },
-        failRefetch(branch) {
+        failFetch(branch) {
             responses.set(branch, {
                 ...responses.get(branch),
                 error: new Error('Could not refresh configs'),
@@ -222,11 +223,35 @@ test('a background refresh keeps the form usable and preserves the selection on 
     assert.equal(find(refreshing, 'Button').props.disabled, false);
     assert.ok(find(refreshing, 'SelectField', 'instanceConfigName'));
 
-    ui.failRefetch('main');
+    ui.failFetch('main');
     ui.render();
     const failed = ui.render();
     assert.equal(find(failed, 'Button').props.disabled, false);
     assert.ok(find(failed, 'SelectField', 'instanceConfigName'));
     failed.props.onSubmit({preventDefault() {}});
     assert.equal(ui.submitted[0].instanceConfigName, 'smoke');
+});
+
+test('manual config stays editable while retrying a failed initial request', () => {
+    const ui = createForm();
+    const branch = 'feature/manual';
+    find(ui.render(), 'BranchSelector').props.onReadyChange(true);
+    ui.change('branch', branch);
+    ui.settleDebounce();
+    assert.equal(find(ui.render(), 'Button').props.disabled, true);
+
+    ui.failFetch(branch);
+    ui.render();
+    assert.ok(find(ui.render(), 'TextField', 'instanceConfigName'));
+    ui.change('instanceConfigName', 'manual-config');
+
+    ui.refetch(branch, {isFetchedAfterMount: true});
+    const retrying = ui.render();
+    const field = find(retrying, 'TextField', 'instanceConfigName');
+    assert.ok(field && !field.props.disabled);
+    assert.equal(find(retrying, 'Button').props.disabled, false);
+
+    ui.failFetch(branch);
+    ui.render().props.onSubmit({preventDefault() {}});
+    assert.equal(ui.submitted[0].instanceConfigName, 'manual-config');
 });

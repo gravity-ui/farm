@@ -79,8 +79,9 @@ export const CreateFormContent = ({
     const instanceConfigNameRequired = Boolean(instanceConfigNames?.length);
     const instanceConfigsResolved =
         canLoadInstanceConfigs &&
-        (instanceConfigsQuery.isFetchedAfterMount || !instanceConfigsQuery.isFetching) &&
-        (instanceConfigsQuery.isSuccess || instanceConfigsQuery.isError);
+        (instanceConfigsQuery.isFetchedAfterMount ||
+            (!instanceConfigsQuery.isFetching &&
+                (instanceConfigsQuery.isSuccess || instanceConfigsQuery.isError)));
     const configScope = JSON.stringify([project, vcs, branch, instanceConfigNameRequired]);
     const [syncedConfigScope, setSyncedConfigScope] = React.useState(configScope);
     const configScopeSynced = syncedConfigScope === configScope;
