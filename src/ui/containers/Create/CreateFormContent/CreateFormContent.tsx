@@ -1,10 +1,9 @@
 import React from 'react';
 
 import {FormRow} from '@gravity-ui/components';
-import {useQueryData} from '@gravity-ui/data-source';
-import {Button, sp, spacing} from '@gravity-ui/uikit';
+import {idle, useQueryData} from '@gravity-ui/data-source';
+import {Button, TextInput, sp, spacing} from '@gravity-ui/uikit';
 import type {AxiosError} from 'axios';
-import {isEmpty} from 'lodash';
 import type {FormRenderProps} from 'react-final-form';
 import {useForm, useFormState} from 'react-final-form';
 
@@ -24,10 +23,12 @@ import {
 import {makeFieldRequired} from '../../../utils/validation';
 import type {FormValue} from '../types';
 
+import {BranchSuggestionsSelector} from './BranchSuggestionsSelector';
 import {
     LegacyBranchSelector,
     RefSelector,
     encodeBranchRef,
+    supportsGitHubRefs,
     supportsRefSelector,
 } from './RefSelector';
 import {i18n} from './i18n';
@@ -49,7 +50,11 @@ export const CreateFormContent = ({
         },
     });
     const [refReady, setRefReady] = React.useState(false);
-    const refSelectorSupported = supportsRefSelector(getProjectFarmConfig(project));
+    const projectConfig = getProjectFarmConfig(project);
+    const refSelectorSupported = supportsRefSelector(projectConfig);
+    const ProjectRefSelector = supportsGitHubRefs(projectConfig)
+        ? RefSelector
+        : BranchSuggestionsSelector;
     const selectionReady = !refSelectorSupported || refReady;
     const instanceConfigsParams = useDebouncedValue(
         {
@@ -60,15 +65,30 @@ export const CreateFormContent = ({
         [project, branch, vcs],
     );
 
-    const instanceConfigsQuery = useQueryData(getInstancesConfigsSource, {
-        ...instanceConfigsParams,
-        branch:
-            selectionReady &&
-            instanceConfigsParams.project === project &&
-            instanceConfigsParams.branch === branch
-                ? branch
-                : '',
-    });
+    const canLoadInstanceConfigs =
+        selectionReady &&
+        Boolean(branch) &&
+        instanceConfigsParams.project === project &&
+        instanceConfigsParams.branch === branch &&
+        instanceConfigsParams.vcs === vcs;
+    const instanceConfigsQuery = useQueryData(
+        getInstancesConfigsSource,
+        canLoadInstanceConfigs ? instanceConfigsParams : idle,
+    );
+    const instanceConfigNames = instanceConfigsQuery.data;
+    const instanceConfigNameRequired = Boolean(instanceConfigNames?.length);
+    const instanceConfigsResolved =
+        canLoadInstanceConfigs &&
+        (instanceConfigsQuery.isFetchedAfterMount ||
+            (!instanceConfigsQuery.isFetching &&
+                (instanceConfigsQuery.isSuccess || instanceConfigsQuery.isError)));
+    const configScope = JSON.stringify([project, vcs, branch, instanceConfigNameRequired]);
+    const [syncedConfigScope, setSyncedConfigScope] = React.useState(configScope);
+    const configScopeSynced = syncedConfigScope === configScope;
+    const configsReady = instanceConfigsResolved && configScopeSynced;
+    const canSubmit =
+        configsReady &&
+        (!instanceConfigNames?.length || instanceConfigNames.includes(instanceConfigName));
 
     const projectOptions = React.useMemo(() => {
         const projects = getGlobalFarmConfig().projects;
@@ -84,16 +104,11 @@ export const CreateFormContent = ({
 
     const instanceConfigNameOptions = React.useMemo(
         () =>
-            instanceConfigsQuery.data?.map((config) => ({
+            instanceConfigNames?.map((config) => ({
                 value: config,
                 content: config,
             })),
-        [instanceConfigsQuery.data],
-    );
-
-    const instanceConfigNameRequired = React.useMemo(
-        () => !isEmpty(instanceConfigNameOptions),
-        [instanceConfigNameOptions],
+        [instanceConfigNames],
     );
 
     React.useEffect(() => {
@@ -112,18 +127,23 @@ export const CreateFormContent = ({
     }, [instanceConfigsQuery.error]);
 
     React.useEffect(() => {
-        let name = instanceConfigName;
-
-        if (instanceConfigsQuery.data?.length) {
-            if (!instanceConfigsQuery.data?.includes(instanceConfigName)) {
-                name = instanceConfigsQuery.data[0];
-            }
+        if (!instanceConfigsResolved) {
+            return;
         }
 
-        formApi.change('instanceConfigName', name);
-        // should only be triggered by updating instanceConfigs.data
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [instanceConfigsQuery.data]);
+        const {instanceConfigName: currentName} = formApi.getState().values;
+        if (instanceConfigNames?.length) {
+            if (!instanceConfigNames.includes(currentName)) {
+                formApi.change('instanceConfigName', instanceConfigNames[0]);
+            }
+        } else if (!configScopeSynced && currentName) {
+            formApi.change('instanceConfigName', '');
+        }
+
+        if (!configScopeSynced) {
+            setSyncedConfigScope(configScope);
+        }
+    }, [configScope, configScopeSynced, formApi, instanceConfigNames, instanceConfigsResolved]);
 
     const onProjectChange = React.useCallback(
         (newProject: string) => {
@@ -138,7 +158,7 @@ export const CreateFormContent = ({
 
                 formApi.change(
                     'branch',
-                    supportsRefSelector(projectFarmConfig)
+                    supportsGitHubRefs(projectFarmConfig)
                         ? encodeBranchRef(projectBranch || '')
                         : projectBranch || '',
                 );
@@ -151,7 +171,7 @@ export const CreateFormContent = ({
     return (
         <form
             onSubmit={(event) => {
-                if (!selectionReady) {
+                if (!canSubmit) {
                     event.preventDefault();
                     return;
                 }
@@ -169,7 +189,11 @@ export const CreateFormContent = ({
 
                 <FormRow label={i18n('branch')} required>
                     {refSelectorSupported ? (
-                        <RefSelector key={project} project={project} onReadyChange={setRefReady} />
+                        <ProjectRefSelector
+                            key={project}
+                            project={project}
+                            onReadyChange={setRefReady}
+                        />
                     ) : (
                         <LegacyBranchSelector key={project} project={project} />
                     )}
@@ -184,7 +208,9 @@ export const CreateFormContent = ({
                 </FormRow>
 
                 <FormRow label={i18n('instance-config')} required={instanceConfigNameRequired}>
-                    {instanceConfigNameRequired ? (
+                    {!configsReady ? (
+                        <TextInput disabled value={instanceConfigName} />
+                    ) : instanceConfigNameRequired ? (
                         <SelectField
                             name="instanceConfigName"
                             options={instanceConfigNameOptions}
@@ -203,8 +229,8 @@ export const CreateFormContent = ({
                     view="action"
                     size="l"
                     type="submit"
-                    loading={submitting || instanceConfigsQuery.isLoading}
-                    disabled={hasSubmitErrors || hasValidationErrors || !selectionReady}
+                    loading={submitting || (selectionReady && Boolean(branch) && !configsReady)}
+                    disabled={hasSubmitErrors || hasValidationErrors || !canSubmit}
                     className={spacing({mt: 8})}
                 >
                     {ci18n('create')}

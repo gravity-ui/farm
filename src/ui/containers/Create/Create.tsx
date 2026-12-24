@@ -24,7 +24,7 @@ import {prepareGenerateInstanceRequest} from '../../utils/prepareGenerateInstanc
 import {useInstanceActions} from '../Instance/actions';
 
 import {CreateFormContent} from './CreateFormContent/CreateFormContent';
-import {encodeBranchRef, supportsRefSelector} from './CreateFormContent/RefSelector';
+import {encodeBranchRef, supportsGitHubRefs} from './CreateFormContent/RefSelector';
 import DeleteOriginalInstanceModal from './DeleteOriginalInstanceModal/DeleteOriginalInstanceModal';
 import {i18n} from './i18n';
 import type {FormValue, QSVariables} from './types';
@@ -143,7 +143,7 @@ export const Create = () => {
             vcs: projectFarmConfig.vcs || 'git',
             branch:
                 params.get('branch') ||
-                (supportsRefSelector(projectFarmConfig)
+                (supportsGitHubRefs(projectFarmConfig)
                     ? encodeBranchRef(defaultBranch)
                     : defaultBranch),
             description: params.get('description') ?? '',

@@ -71,6 +71,13 @@ Git repository format: `https://github.com/<repositoryPath>.git`.
 - *Required*
 > VCS type "git".
 
+### `branchSuggestions`
+- *Boolean*
+- *Optional*
+> Enable server-side branch suggestions in the create instance form for a project. Set this to `true` if its VCS provider supports searching branch names.
+>
+> The form calls `listBranches(project, {refType: 'branch', query})` as the user types. The provider returns matching branch names. With an omitted `query`, it can return an initial set of suggestions or an empty list. The form passes the selected name to the provider as returned.
+
 ### `vcsCredentials`
 - *Object*
 - *Optional*

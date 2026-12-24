@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const {test} = require('node:test');
 const ts = require('typescript');
 
-function selector() {
+function selector(config = {vcs: 'git'}) {
     const slots = [];
     let cursor = 0;
     let effects = [];
@@ -89,50 +89,55 @@ function selector() {
         },
         '../../../utils/common': {
             getErrorMessageFromAxios: (error) => error.message,
-            getProjectFarmConfig: () => ({defaultBranch: 'main'}),
+            getProjectFarmConfig: () => ({defaultBranch: 'main', ...config}),
         },
         './i18n': {i18n: (key) => key},
     };
-    const module = {exports: {}};
-    vm.runInNewContext(
-        ts.transpileModule(
-            fs.readFileSync(
-                path.join(
-                    __dirname,
-                    '../src/ui/containers/Create/CreateFormContent/RefSelector.tsx',
+    const loadModule = (filename) => {
+        const module = {exports: {}};
+        vm.runInNewContext(
+            ts.transpileModule(
+                fs.readFileSync(
+                    path.join(__dirname, '../src/ui/containers/Create/CreateFormContent', filename),
+                    'utf8',
                 ),
-                'utf8',
-            ),
+                {
+                    fileName: filename,
+                    compilerOptions: {
+                        module: ts.ModuleKind.CommonJS,
+                        jsx: ts.JsxEmit.React,
+                        esModuleInterop: true,
+                    },
+                },
+            ).outputText,
             {
-                compilerOptions: {
-                    module: ts.ModuleKind.CommonJS,
-                    jsx: ts.JsxEmit.React,
-                    esModuleInterop: true,
+                module,
+                exports: module.exports,
+                require: (name) => {
+                    assert.ok(name in dependencies, name);
+                    return dependencies[name];
+                },
+                setTimeout: (callback) => {
+                    timers.push(callback);
+                    return callback;
+                },
+                clearTimeout: (callback) => {
+                    timers = timers.filter((timer) => timer !== callback);
                 },
             },
-        ).outputText,
-        {
-            module,
-            exports: module.exports,
-            require: (name) => {
-                assert.ok(name in dependencies, name);
-                return dependencies[name];
-            },
-            setTimeout: (callback) => {
-                timers.push(callback);
-                return callback;
-            },
-            clearTimeout: (callback) => {
-                timers = timers.filter((timer) => timer !== callback);
-            },
-        },
-    );
+        );
+        return module.exports;
+    };
+    dependencies['./useRefNames'] = loadModule('useRefNames.ts');
+    const {RefSelector, supportsGitHubRefs, supportsRefSelector} = loadModule('RefSelector.tsx');
+    const {BranchSuggestionsSelector} = loadModule('BranchSuggestionsSelector.tsx');
+    const Selector = supportsGitHubRefs(config) ? RefSelector : BranchSuggestionsSelector;
     const onReadyChange = (next) => {
         ready = next;
     };
     const render = (project = 'project') => {
         cursor = 0;
-        tree = module.exports.RefSelector({project, onReadyChange});
+        tree = Selector({project, onReadyChange});
         const pending = effects;
         effects = [];
         pending.forEach((effect) => effect());
@@ -156,6 +161,7 @@ function selector() {
         find,
         requests,
         notifications,
+        supportsRefSelector,
         runTimers: () => {
             const pending = timers;
             timers = [];
@@ -229,4 +235,124 @@ test('switching ref type clears manual readiness and ignores stale requests', as
     ui.render();
     assert.equal(ui.value, 'refs/tags/release');
     assert.equal(ui.ready, true);
+});
+
+test('the GitHub selector looks up a selected branch missing from the initial list', async () => {
+    const ui = selector();
+    ui.render();
+    const pending = ui.runTimers();
+    assert.equal(ui.requests[0].options.data.query, undefined);
+    ui.requests[0].resolve({branches: ['release']});
+
+    await new Promise(setImmediate);
+    assert.equal(ui.requests[1].options.data.query, 'main');
+    ui.requests[1].resolve({branches: ['main']});
+    await pending;
+    ui.render();
+
+    assert.equal(ui.ready, true);
+    assert.deepEqual(
+        Array.from(ui.find('Select').options, (option) => option.value),
+        ['release', 'main'],
+    );
+});
+
+test('opted-in providers return branch suggestions for the current search text', async () => {
+    const config = {vcs: 'custom', branchSuggestions: true};
+    const ui = selector(config);
+    assert.equal(ui.supportsRefSelector(config), true);
+    assert.equal(ui.supportsRefSelector({vcs: 'custom'}), false);
+    ui.render();
+    assert.equal(ui.find('Button', 'tags'), undefined);
+    const closedInitially = ui.runTimers();
+    assert.equal(ui.requests.length, 0);
+    await closedInitially;
+
+    ui.find('Select').onOpenChange(true);
+    ui.render();
+    const initialRequest = ui.runTimers();
+    ui.requests[0].resolve({branches: ['main']});
+    await initialRequest;
+    ui.render();
+
+    ui.find('Select').onFilterChange('release');
+    ui.render();
+    const earlierRequest = ui.runTimers();
+    assert.equal(ui.requests[1].options.data.query, 'release');
+    assert.equal(ui.requests[1].options.data.refType, 'branch');
+    assert.equal(ui.value, 'main');
+    assert.equal(ui.ready, false);
+
+    ui.find('Select').onFilterChange('release-notes');
+    ui.render();
+    const latestRequest = ui.runTimers();
+    assert.equal(ui.requests[2].options.data.query, 'release-notes');
+    assert.equal(ui.find('Select').options.length, 0);
+    const branch = 'refs/heads/team/release-notes';
+    ui.requests[2].resolve({branches: [branch]});
+    await latestRequest;
+    ui.requests[1].resolve({branches: ['old/release']});
+    await earlierRequest;
+    ui.render();
+
+    const select = ui.find('Select');
+    const result = select.options.find((option) => option.value === branch);
+    assert.ok(result);
+    assert.ok(select.filterOption(result, 'release-notes'));
+    assert.deepEqual(
+        Array.from(select.options, (option) => option.value),
+        [branch],
+    );
+    assert.equal(ui.value, 'main');
+    assert.equal(ui.ready, false);
+
+    select.onUpdate([result.value]);
+    ui.render();
+    assert.equal(ui.value, branch);
+    assert.equal(ui.ready, true);
+    const closedAfterSelection = ui.runTimers();
+    assert.equal(ui.requests.length, 3);
+    await closedAfterSelection;
+});
+
+test('branch suggestions allow a user to confirm a full name when lookup fails', async () => {
+    const ui = selector({vcs: 'custom', branchSuggestions: true});
+    ui.render();
+    ui.find('Select').onOpenChange(true);
+    ui.render();
+    const initialRequest = ui.runTimers();
+    ui.requests[0].resolve({branches: []});
+    await initialRequest;
+    ui.render();
+
+    const branch = 'feature/next';
+    ui.find('Select').onFilterChange(`  ${branch}  `);
+    ui.render();
+    const request = ui.runTimers();
+    const pending = ui.find('Select');
+    assert.equal(pending.loading, true);
+    assert.equal(pending.options.length, 0);
+    const getManualAction = (select) => {
+        const popup = select.renderPopup({renderFilter: () => null, renderList: () => null});
+        const footer = popup.props.children[2];
+        return footer.props.children[0];
+    };
+    assert.equal(getManualAction(pending).type, 'Button');
+    ui.requests[1].reject(new Error('Lookup unavailable'));
+    await request;
+    ui.render();
+
+    const select = ui.find('Select');
+    const manualAction = getManualAction(select);
+    assert.equal(manualAction.props.type, 'button');
+    assert.equal(manualAction.props.children[0], 'use-branch-name');
+    assert.equal(select.options.length, 0);
+    assert.equal(ui.value, 'main');
+    assert.equal(ui.ready, false);
+
+    manualAction.props.onClick();
+    ui.render();
+    assert.equal(ui.value, branch);
+    assert.equal(ui.ready, true);
+    assert.equal(ui.find('Select').open, false);
 });
