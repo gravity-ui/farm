@@ -1,8 +1,9 @@
 import type {Project} from '../../../shared/api/listProjects';
 import type {Instance} from '../../../shared/common';
 import {getFarmProvider} from '../../components/farm-provider';
+import {getNodeKit} from '../../components/node-kit';
 import type {InstanceInfo} from '../../models/common';
-import {generateInstanceHash} from '../common';
+import {generateInstanceHash, wrapInternalError} from '../common';
 import * as db from '../db';
 
 import {RunningLimitsErrorMessage, isGenerateAllowedByLimits} from './limiter';
@@ -86,6 +87,42 @@ const restartInstance = async (instance: Instance) => {
 };
 
 /**
+ * Returns builds interrupted by a farm restart to the queue
+ *
+ * The farm process drives every build, so after a restart its instance stays 'generating'
+ * with nothing to finish it, and holds a build slot until someone regenerates it.
+ * Call it before the farm accepts requests and starts the queue, and only when
+ * no other farm process can be running these builds.
+ * @returns hashes of requeued instances
+ */
+const requeueInterruptedBuilds = async () => {
+    const instances = await db.getInstancesByStatus({status: 'generating'});
+    const requeued: string[] = [];
+    const logError = (e: unknown, hash: string) =>
+        getNodeKit().ctx.logError('requeueInterruptedBuilds', wrapInternalError(e), {hash});
+
+    for (const {hash} of instances) {
+        try {
+            // the k8s provider leaves a builder pod running without the farm process
+            await getFarmProvider().stopBuilder(hash);
+        } catch (e) {
+            logError(e, hash);
+        }
+
+        try {
+            // keep the instance if stopping the builder changed its status
+            if (await db.requeueGeneratingInstance(hash)) {
+                requeued.push(hash);
+            }
+        } catch (e) {
+            logError(e, hash);
+        }
+    }
+
+    return requeued;
+};
+
+/**
  * Get all projects with instances
  * @returns Array of projects with instances
  */
@@ -123,6 +160,7 @@ export {
     // with queue involved
     addInstanceToGenerateQueue,
     getProjectsWithInstances,
+    requeueInterruptedBuilds,
     restartInstance,
     // common functions
     startInstance,

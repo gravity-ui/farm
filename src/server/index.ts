@@ -10,8 +10,9 @@ import type {FarmK8sProviderConfig} from './components/farm-provider/k8s/types';
 import {getNodeKit} from './components/node-kit';
 import type {FarmServerConfigType} from './configs/common';
 import {start as startCleanupWorker} from './utils/butler';
-import {sleep, wrapInternalError} from './utils/common';
+import {getGlobalFarmConfig, sleep, wrapInternalError} from './utils/common';
 import {knexInstance} from './utils/db/knex';
+import {requeueInterruptedBuilds} from './utils/instance';
 import {start as startQueueWorker} from './utils/queue';
 import {GitVcs} from './utils/vcs/git';
 
@@ -100,6 +101,19 @@ const init = async () => {
     } catch (error) {
         console.error('INIT ERROR:', error);
         process.exit(1);
+    }
+
+    // before requests and the queue can start new builds of the same instances
+    if (getGlobalFarmConfig().requeueInterruptedBuilds) {
+        await requeueInterruptedBuilds()
+            .then((hashes) => {
+                if (hashes.length > 0) {
+                    getNodeKit().ctx.log('Requeued builds interrupted by restart', {hashes});
+                }
+            })
+            .catch((e) => {
+                getNodeKit().ctx.logError('INIT::requeueInterruptedBuilds', wrapInternalError(e));
+            });
     }
 
     getServerApp().run();

@@ -160,6 +160,18 @@ export async function updateInstanceStatus(
     await knexInstance('instances').where({hash}).update({status});
 }
 
+/**
+ * Moves an instance from `generating` back to `queued`
+ * @returns whether the instance was still `generating`
+ */
+export async function requeueGeneratingInstance(hash: string): Promise<boolean> {
+    const updated = await knexInstance('instances')
+        .where({hash, status: 'generating'})
+        .update({status: 'queued'});
+
+    return updated > 0;
+}
+
 export async function updateInstanceLastActivityAt(hash: string): Promise<void> {
     await knexInstance('instances')
         .where({hash})
